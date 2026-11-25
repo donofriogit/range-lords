@@ -844,6 +844,15 @@
     }
   }
 
+  // One-device-pixel box outline snapped to whole pixels, so every edge renders the same weight. Neighbouring boxes share a divider.
+  function box(g, x, w) {
+    const u = 1 / scale, sx = (v) => Math.round(v * scale) / scale;
+    const x0 = sx(x), x1 = x + w >= W ? W - u : sx(x + w);
+    g.fillStyle = '#000';
+    g.fillRect(x0, 0, x1 - x0 + u, u); g.fillRect(x0, ICON_H - u, x1 - x0 + u, u);
+    g.fillRect(x0, 0, u, ICON_H); g.fillRect(x1, 0, u, ICON_H);
+  }
+
   // Bottom strip: cannon-angle and powder-pile meters for each side, wind vane in the middle.
   function drawIcons() {
     const g = ictx, IW = W, IH = ICON_H;
@@ -852,10 +861,10 @@
     g.lineWidth = 1; g.strokeStyle = '#000';
     for (const i of [0, 1]) {
       const cx0 = i === 0 ? 0 : IW - 46, px0 = i === 0 ? 46 : IW - 92;
-      g.strokeRect(cx0 + 0.5, 0.5, 45, IH - 1); g.strokeRect(px0 + 0.5, 0.5, 45, IH - 1);
+      box(g, cx0, 46); box(g, px0, 46);
 
-      const rad = aim[i].angle * Math.PI / 180, dir = i === 0 ? 1 : -1, bx = cx0 + 23, by = IH - 8;
-      g.lineWidth = 5; g.beginPath(); g.moveTo(bx, by); g.lineTo(bx + dir * Math.cos(rad) * 24, by - Math.sin(rad) * 24); g.stroke();
+      const rad = aim[i].angle * Math.PI / 180, dir = i === 0 ? 1 : -1, bx = cx0 + (i === 0 ? 0.2 : 0.8) * 46, by = IH - 8;   // pivot 80% toward the outer side so the barrel has room
+      g.lineWidth = 5; g.beginPath(); g.moveTo(bx, by); g.lineTo(bx + dir * Math.cos(rad) * 30, by - Math.sin(rad) * 30); g.stroke();
       g.fillStyle = '#000'; g.beginPath(); g.arc(bx, by, 6, 0, 7); g.fill();
 
       drawPowderPile(g, px0 + 23, IH - 5, aim[i].power / MAX_POWDER);
