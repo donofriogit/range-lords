@@ -862,7 +862,10 @@ async def ws_loop(reader, writer, client):
             data[i] ^= mask[i & 3]
 
         if op == 8:
-            client.left = True
+            # 1001 "going away" is what a browser sends when the page reloads or the tab closes: hold the seat so the
+            # player can come back. Any other close is a deliberate leave.
+            if not (n >= 2 and struct.unpack(">H", bytes(data[:2]))[0] == 1001):
+                client.left = True
             return
         if op == 9:
             writer.write(ws_frame(0xA, bytes(data)))

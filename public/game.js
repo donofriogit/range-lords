@@ -74,7 +74,15 @@
   // A dropped connection mid-game is not the end of it: the server holds the seat for a while, and we keep knocking
   // with the secret token from the game until it lets us back in (or the time is up).
   const RECONNECT_MS = 45000;
-  let session = null, reconnecting = false, reconnectUntil = 0, reconnectTimer = null, netNote = '';
+  let session = null, reconnecting = false, reconnectUntil = 0, reconnectTimer = null, netNote = '', restoring = false;
+
+  // The seat token is also kept in localStorage, so a page reload (or a stray Return in the URL bar) can take the seat back.
+  const SESSION_KEY = 'rangeLordsSession', SESSION_MAX_MS = 2 * 3600 * 1000;
+  const saveSession = () => { try { session ? localStorage.setItem(SESSION_KEY, JSON.stringify({ ...session, t: Date.now() })) : localStorage.removeItem(SESSION_KEY); } catch (err) { /* storage unavailable */ } };
+  const savedSession = () => {
+    try { const s = JSON.parse(localStorage.getItem(SESSION_KEY)); return s && s.code && s.token && Date.now() - s.t < SESSION_MAX_MS ? s : null; } catch (err) { return null; }
+  };
+  const forgetSession = () => { session = null; saveSession(); };
 
   function openSocket(onOpen) {
     if (ws) { ws.onclose = null; ws.close(); }
@@ -110,7 +118,7 @@
   }
 
   function giveUpReconnecting() {
-    reconnecting = false; netNote = ''; closedByServer = true; clearTimeout(reconnectTimer);
+    reconnecting = false; netNote = ''; closedByServer = true; clearTimeout(reconnectTimer); forgetSession();
     if (!over) { $('left').querySelector('h2').textContent = 'Connection lost'; show('left'); }
     else { $('rematchBtn').disabled = true; $('goText').textContent += '\n(Connection lost)'; }
     syncControls();
@@ -119,7 +127,7 @@
   const send = (obj) => ws && ws.readyState === 1 && ws.send(JSON.stringify(obj));
   const show = (id) => $(id).classList.remove('hidden');
   const hide = (id) => $(id).classList.add('hidden');
-  function showLobbyMenu() { show('lobbyMenu'); hide('waiting'); lockOptions(false); }
+  function showLobbyMenu() { show('lobby'); show('lobbyMenu'); hide('waiting'); lockOptions(false); }
 
   function onMessage(m) {
     switch (m.type) {
@@ -130,7 +138,7 @@
         break;
       case 'start':
         resetReplay();
-        session = m.code ? { code: m.code, token: m.token } : null;
+        session = m.code ? { code: m.code, token: m.token } : null; saveSession();
         you = m.you; state = m.state; score = m.score; round = m.round; target = m.target; mode = m.mode;
         hard = !!m.hard; $('modeSelect').value = hard ? 'hard' : 'easy'; divots = [];
         cloudsOn = m.clouds !== false; $('cloudsSelect').value = cloudsOn ? 'on' : 'off';
@@ -149,6 +157,13 @@
       case 'resume': {      // back in after a dropped connection: take the server's word for where things stand
         resetReplay();
         reconnecting = false; netNote = ''; clearTimeout(reconnectTimer);
+        if (restoring) {      // fresh page load: bring the game screen back up
+          restoring = false; hard = !!m.hard; $('modeSelect').value = hard ? 'hard' : 'easy';
+          cloudsOn = m.clouds !== false; $('cloudsSelect').value = cloudsOn ? 'on' : 'off';
+          applyWindMode(m.windMode); $('bestOf').value = String(m.target * 2 - 1); lockOptions(true);
+          hide('lobby'); document.body.classList.remove('menu');
+          aim[0] = { ...DEFAULT_AIM }; aim[1] = { ...DEFAULT_AIM }; hist = [[], []]; chatMsgs = []; lastRound = null;
+        }
         you = m.you; state = m.state; score = m.score; round = m.round; target = m.target; mode = m.mode;
         vol = null; trails = []; particles = []; debris = [];
         firedMe = mode === 'local' ? firedMe : m.fired; oppFired = m.oppFired;
@@ -165,6 +180,8 @@
         break;
       }
       case 'rejoin_failed':
+        forgetSession();
+        if (restoring) { restoring = false; closedByServer = true; show('lobby'); showLobbyMenu(); break; }   // nothing to go back to: stay on the menu
         giveUpReconnecting();
         break;
       case 'opponent_lost':
@@ -205,13 +222,13 @@
         if (!$('gameover').classList.contains('hidden')) $('goText').textContent += '\n(Opponent wants a rematch)';
         break;
       case 'opponent_left':
-        netNote = '';
+        netNote = ''; forgetSession();
         setChatEnabled(false);
         if (!over) { $('left').querySelector('h2').textContent = 'Opponent left'; show('left'); }
         else { $('rematchBtn').disabled = true; $('goText').textContent += '\n(Opponent left)'; }
         break;
       case 'expired':      // the server closes abandoned games to free resources
-        closedByServer = true;
+        closedByServer = true; forgetSession();
         if (m.waiting || !state) { $('lobbyMsg').textContent = 'Nobody joined in time, so the game was closed.'; showLobbyMenu(); }
         else { $('left').querySelector('h2').textContent = 'Game timed out'; show('left'); }
         break;
@@ -414,6 +431,14 @@
 
   // ---------------------------------------------------------------- chat
 
+  // Leave the game for good: a deliberate close tells the server to end it, then a reload returns to the title screen.
+  $('quitBtn').addEventListener('click', () => {
+    if (!confirm('Leave this game?')) return;
+    forgetSession(); closedByServer = true;
+    if (ws) { ws.onclose = null; try { ws.close(1000, 'left'); } catch (err) { /* already closed */ } }
+    setTimeout(() => location.reload(), 150);
+  });
+
   const chatForm = $('chatForm'), chatInput = $('chatInput');
 
   // The input box sits in the green strip under the opponent's castle (the far side from you).
@@ -442,6 +467,7 @@
 
   function syncControls() {
     const act = me(), local = mode === 'local';
+    $('quitBtn').classList.toggle('hidden', !state);
     document.body.classList.toggle('seat-right', !!state && act === 1 && !local);   // phone landscape: dials sit beside your own castle
     for (const i of [0, 1]) {
       const masked = local && maskedSeat === i;     // a locked-in shot stays secret on a shared screen
@@ -618,6 +644,8 @@
     const code = $('codeInput').value.trim().toUpperCase();
     if (code.length !== 4) { $('lobbyMsg').textContent = 'Enter the 4-letter game code.'; return; }
     lockOptions(true);
+    const mine = savedSession();
+    if (mine && mine.code === code) { restoring = true; session = { code: mine.code, token: mine.token }; connect(() => send({ type: 'rejoin', ...session })); return; }   // our own game, still holding our seat
     connect(() => send({ type: 'join', code }));
   };
   $('joinBtn').addEventListener('click', join);
@@ -917,4 +945,7 @@
   requestAnimationFrame(frame);
   syncControls();
   lockOptions(false);
+  const saved = savedSession();
+  if (saved) { restoring = true; hide('lobby'); session = { code: saved.code, token: saved.token }; connect(() => send({ type: 'rejoin', ...session })); }
+  else saveSession();
 })();

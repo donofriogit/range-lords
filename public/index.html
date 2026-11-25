@@ -70,6 +70,8 @@
   }
 
   /* chat input: a slightly lighter patch of the green ground under the opponent's castle */
+  #quitBtn { position: absolute; top: calc(6px * var(--u)); right: calc(6px * var(--u)); z-index: 6; width: calc(20px * var(--u)); height: calc(20px * var(--u)); padding: 0; border: 2px solid #000; background: #fff; font-weight: bold; font-size: calc(13px * var(--u)); line-height: 1; cursor: pointer; }
+  #quitBtn:hover { background: #000; color: #fff; }
   #chatForm { position: absolute; bottom: calc(10px * var(--u)); width: calc(300px * var(--u)); z-index: 5; margin: 0; }
   #chatForm.left { left: calc(10px * var(--u)); }
   #chatForm.right { right: calc(10px * var(--u)); }
@@ -163,6 +165,8 @@
     <div id="window">
       <div id="field">
         <canvas id="c" width="1200" height="840"></canvas>
+
+        <button id="quitBtn" class="hidden" type="button" title="Leave this game" aria-label="Leave this game">&times;</button>
 
         <form id="chatForm" class="hidden right" autocomplete="off">
           <input id="chatInput" type="text" maxlength="120" placeholder="Type to chat, press Enter" disabled>
