@@ -432,8 +432,9 @@
   // ---------------------------------------------------------------- chat
 
   // Leave the game for good: a deliberate close tells the server to end it, then a reload returns to the title screen.
-  $('quitBtn').addEventListener('click', () => {
-    if (!confirm('Leave this game?')) return;
+  $('quitBtn').addEventListener('click', () => show('quitConfirm'));
+  $('quitNo').addEventListener('click', () => hide('quitConfirm'));
+  $('quitYes').addEventListener('click', () => {
     forgetSession(); closedByServer = true;
     if (ws) { ws.onclose = null; try { ws.close(1000, 'left'); } catch (err) { /* already closed */ } }
     setTimeout(() => location.reload(), 150);

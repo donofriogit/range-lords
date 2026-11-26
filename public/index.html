@@ -127,6 +127,7 @@
   .dialog { background: #fff; border: 2px solid #000; box-shadow: 4px 4px 0 #000; padding: calc(16px * var(--u)) calc(22px * var(--u)); text-align: center;
             max-width: calc(460px * var(--u)); display: flex; flex-direction: column; align-items: center; gap: calc(12px * var(--u)); }
   .dialog h2 { margin: 0; font-size: calc(16px * var(--u)); white-space: pre-line; }
+  .dialog .row { display: flex; gap: calc(10px * var(--u)); justify-content: center; margin-top: calc(10px * var(--u)); }
   .dialog p { margin: 0; line-height: 1.4; }
   .dialog button { height: calc(22px * var(--u)); padding: 0 calc(16px * var(--u)); border: 2px solid #000; border-radius: calc(9px * var(--u)); background: #fff; font-weight: bold; cursor: pointer; }
   .dialog button:active:not(:disabled) { background: #000; color: #fff; }
@@ -233,6 +234,13 @@
           <div class="dialog">
             <h2>Opponent left</h2>
             <button onclick="location.reload()">Main screen</button>
+          </div>
+        </div>
+
+        <div id="quitConfirm" class="overlay hidden">
+          <div class="dialog">
+            <h2>Leave this game?</h2>
+            <div class="row"><button id="quitYes" type="button">Leave</button><button id="quitNo" type="button">Stay</button></div>
           </div>
         </div>
       </div>
