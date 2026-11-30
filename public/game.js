@@ -108,6 +108,15 @@
     else if (!state) { $('lobbyMsg').textContent = 'Could not reach the server.'; showLobbyMenu(); }
   }
 
+  // The other player is gone but the game is still open: tell the player who is left the code, and wait for a newcomer.
+  let oppGone = false;
+  function opponentGone(code) {
+    oppGone = true; stopHold(); syncControls();
+    const txt = `Opponent left\nGame code: ${code}\nShare it so someone can join.`;
+    if (!over) { $('left').querySelector('h2').textContent = txt; show('left'); }
+    else { $('goText').textContent += `\n(Opponent left - game code: ${code})`; $('rematchBtn').disabled = true; }
+  }
+
   function reconnectSoon() {
     if (!reconnecting) { reconnecting = true; reconnectUntil = performance.now() + RECONNECT_MS; stopHold(); }
     netNote = 'Connection lost - trying to reconnect...';
@@ -138,6 +147,7 @@
         break;
       case 'start':
         resetReplay();
+        oppGone = false; hide('left');
         session = m.code ? { code: m.code, token: m.token } : null; saveSession();
         you = m.you; state = m.state; score = m.score; round = m.round; target = m.target; mode = m.mode;
         hard = !!m.hard; $('modeSelect').value = hard ? 'hard' : 'easy'; divots = [];
@@ -173,10 +183,11 @@
         roundStart = JSON.parse(JSON.stringify(m.state)); roundVolleys = [];   // volleys missed while away can't be replayed, so replays start from here
         banner = m.roundOver && !m.over ? 'Round over - the next round is about to start...' : '';
         windVis = state.wind;
-        hide('left');
+        oppGone = false; hide('left');
         showChat(mode === 'online');
         syncControls();
         if (over) showGameOver(); else hide('gameover');
+        if (m.oppCode) opponentGone(m.oppCode);
         break;
       }
       case 'rejoin_failed':
@@ -222,7 +233,9 @@
         if (!$('gameover').classList.contains('hidden')) $('goText').textContent += '\n(Opponent wants a rematch)';
         break;
       case 'opponent_left':
-        netNote = ''; forgetSession();
+        netNote = '';
+        if (m.code) { opponentGone(m.code); break; }     // the room stays open: show its code so someone can join
+        forgetSession();
         setChatEnabled(false);
         if (!over) { $('left').querySelector('h2').textContent = 'Opponent left'; show('left'); }
         else { $('rematchBtn').disabled = true; $('goText').textContent += '\n(Opponent left)'; }
@@ -434,11 +447,13 @@
   // Leave the game for good: a deliberate close tells the server to end it, then a reload returns to the title screen.
   $('quitBtn').addEventListener('click', () => show('quitConfirm'));
   $('quitNo').addEventListener('click', () => hide('quitConfirm'));
-  $('quitYes').addEventListener('click', () => {
+  function leaveGame() {
     forgetSession(); closedByServer = true;
     if (ws) { ws.onclose = null; try { ws.close(1000, 'left'); } catch (err) { /* already closed */ } }
     setTimeout(() => location.reload(), 150);
-  });
+  }
+  $('quitYes').addEventListener('click', leaveGame);
+  document.querySelectorAll('.mainBtn').forEach((b) => b.addEventListener('click', leaveGame));
 
   const chatForm = $('chatForm'), chatInput = $('chatInput');
 
@@ -461,8 +476,8 @@
 
   // ---------------------------------------------------------------- controls
 
-  const canAim = () => !reconnecting && !!state && !over && !roundEnded && !vol && !replaying && !firedMe;
-  const canReplay = () => !reconnecting && !!lastRound && !!state && !vol && !replaying && !firedMe && !oppFired && !replayPressed && maskedSeat < 0;
+  const canAim = () => !reconnecting && !oppGone && !!state && !over && !roundEnded && !vol && !replaying && !firedMe;
+  const canReplay = () => !reconnecting && !oppGone && !!lastRound && !!state && !vol && !replaying && !firedMe && !oppFired && !replayPressed && maskedSeat < 0;
   const HOLD = '.arr, .tbtn[data-k]';          // buttons that repeat while held (strip arrows and the touch steppers)
   const setText = (id, t) => { const el = $(id); if (el.textContent !== String(t)) el.textContent = t; };
 

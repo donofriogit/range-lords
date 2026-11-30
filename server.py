@@ -520,7 +520,8 @@ class Room:
                 "fired": self.pending[idx] is not None,
                 "oppFired": mode == "online" and self.pending[1 - idx] is not None,
                 "pending": [p is not None for p in self.pending],
-                "roundOver": self.round_over, "over": self.over, "seriesWinner": winner}
+                "roundOver": self.round_over, "over": self.over, "seriesWinner": winner,
+                "oppCode": self.code if mode == "online" and isinstance(self.clients[1 - idx], Seat) else None}
 
     def new_match(self):
         self.score, self.round, self.over = [0, 0], 0, False
@@ -618,6 +619,8 @@ def handle_fire(room, client, msg):
         idx = msg["seat"]       # two people share this device and take turns locking in
     if not room.state or room.over or room.round_over or room.pending[idx] is not None:
         return
+    if not (room.bot or room.local) and isinstance(room.clients[1 - idx], Seat):
+        return      # nobody in the other seat yet
     if LIMITS_ON and time.monotonic() < room.busy_until:   # a real client is locked until the volley finishes playing
         return
     angle, power = num(msg.get("angle"), 0, 90), num(msg.get("power"), MIN_POWDER, MAX_POWDER)
@@ -720,11 +723,17 @@ def handle_message(client, msg):
         if not client.info.join.take():     # every guess costs a token up front; a successful join gets it back
             return client.send({"type": "error", "msg": "Too many guesses - wait a minute and try again."})
         target = rooms.get(str(msg.get("code", "")).strip().upper())
-        if not target or target.clients[1] is not None:
+        seat = None
+        if target and not target.closing:
+            if target.clients[1] is None:
+                seat = 1
+            elif not (target.bot or target.local):      # an online game whose opponent left: their seat is open again
+                seat = next((i for i in (0, 1) if isinstance(target.clients[i], Seat)), None)
+        if seat is None:
             return client.send({"type": "error", "msg": "Game not found or already full."})
         client.info.join.refund()
-        target.clients[1] = client
-        client.room, client.idx = target, 1
+        target.clients[seat] = client
+        client.room, client.idx = target, seat
         target.new_match()
 
     elif kind == "rejoin":
@@ -780,10 +789,32 @@ def close_room(room, leaver):
     leaver.room = None
 
 
+def vacate_or_close(room, idx):
+    """A player is gone for good. In an online game the room stays open for the other player, who is shown the code so
+    someone can take the empty seat; otherwise (or if nobody is left) the room is closed."""
+    leaver, other = room.clients[idx], room.clients[1 - idx]
+    if room.closing or room.bot or room.local or room.state is None or not isinstance(other, Client):
+        return close_room(room, leaver)
+    for i, t in enumerate(room.lost):
+        if t and i == idx:
+            t.cancel()
+            room.lost[i] = None
+    if room.timer:
+        room.timer.cancel()
+        room.timer = None
+    room.clients[idx] = Seat()
+    room.tokens[idx] = secrets.token_hex(16)      # whoever held the old seat can no longer reclaim it
+    room.pending, room.replay, room.rematch = [None, None], [False, False], [False, False]
+    room.touched = time.monotonic()
+    if isinstance(leaver, Client):
+        leaver.room = None
+    other.send({"type": "opponent_left", "code": room.code})
+
+
 def give_up(room, idx):
     room.lost[idx] = None
     if rooms.get(room.code) is room:
-        close_room(room, room.clients[idx])
+        vacate_or_close(room, idx)
 
 
 def disconnect(client):
@@ -794,8 +825,10 @@ def disconnect(client):
     if room.clients[client.idx] is not client:      # someone else has already taken this seat over
         client.room = None
         return
-    if room.state is None or room.closing or client.left:
+    if room.state is None or room.closing:
         return close_room(room, client)
+    if client.left:
+        return vacate_or_close(room, client.idx)
     # A game under way: keep the seat for a while so a dropped connection (a phone asleep, a wifi blip) can rejoin.
     if room.lost[client.idx]:
         room.lost[client.idx].cancel()
