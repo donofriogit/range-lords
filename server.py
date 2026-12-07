@@ -25,7 +25,6 @@ from urllib.parse import unquote, urlsplit
 
 # ---------------------------------------------------------------- game logic
 
-W, H = 1000, 700          # playfield size in px
 B = 10                    # block size
 COLS = 3                  # columns per castle
 G = 300.0                 # gravity px/s^2
@@ -40,7 +39,6 @@ ROUND_END_PAUSE = 5.0     # seconds the result stays up before the next round st
 TSTEP = 5                 # terrain sample spacing
 OFFSCREEN = 600            # how far past either side a shell is followed (the client tracks it with an edge marker)
 MAX_FLIGHT_STEPS = int(20 / DT)
-LOWEST_GROUND = 636        # just above the three lines of chat text drawn along the bottom of the field
 MAX_WIND = 80              # strong enough to blow a high lob right back toward the shooter
 TARGET = 4                # rounds needed to win the best-of-7 match
 SELF_SAFE_STEPS = 12      # a fresh shell ignores its own castle briefly so it can clear the walls
@@ -50,9 +48,15 @@ SELF_SAFE_STEPS = 12      # a fresh shell ignores its own castle briefly so it c
 HEIGHTS = [3, 2, 3]
 KEEP_COL = (2, 0)
 
-# Where the castles may stand: the left castle's x0 and the right castle's outer edge. The gap between them changes every round.
-LEFT_X0 = (50, 200)
-RIGHT_EDGE = (800, 950)
+# Playfield sizes. The physics (gravity, muzzle speed, powder, wind) is the same for every size; only the map differs.
+# w, h: field size in px. lowest: the lowest ground, just above the three lines of chat text along the bottom.
+# left / right: where the left castle's x0 and the right castle's outer edge may stand, so the gap changes every round
+# (or "gap": the range of the space between the castles, when it is chosen directly).
+# diffs: ground height difference between the castles (almost level, a moderate step, a big step), in px.
+SIZES = {
+    "normal": {"w": 1000, "h": 700, "lowest": 636, "left": (50, 200), "right": (800, 950), "diffs": (25, (60, 200), (200, 490))},
+    "large": {"w": 1500, "h": 1000, "lowest": 936, "gap": (650, 1150), "margin": 50, "diffs": (25, (60, 300), (300, 800))},
+}
 MIN_SOLUTIONS = 3         # a map is only used if each side has at least this many distinct winning angles
 
 
@@ -61,24 +65,25 @@ def smoothstep(t):
     return t * t * (3 - 2 * t)
 
 
-def pick_levels(rng):
+def pick_levels(rng, size):
     """Ground height under each castle (bigger y = lower), anywhere from near the top of the screen to near the bottom.
-    Mostly a real height difference, up to about 490 px; one map in five is almost level."""
+    Mostly a real height difference (up to about 490 px on a normal field); one map in five is almost level."""
+    level, mid, big = size["diffs"]
     r = rng.random()
     if r < 0.20:
-        diff = rng.uniform(0, 25)        # almost level
+        diff = rng.uniform(0, level)     # almost level
     elif r < 0.45:
-        diff = rng.uniform(60, 200)
+        diff = rng.uniform(*mid)
     else:
-        diff = rng.uniform(200, 490)
-    low = LOWEST_GROUND      # the low side always sits at the lowest ground there is, so the shell arcs stay in view
+        diff = rng.uniform(*big)
+    low = size["lowest"]     # the low side always sits at the lowest ground there is, so the shell arcs stay in view
     levels = [low - diff, low]
     if rng.random() < 0.5:
         levels.reverse()
     return levels
 
 
-def make_terrain(rng, levels, x0):
+def make_terrain(rng, levels, x0, w):
     """Flat shelf under each castle with a lopsided hill between them, sometimes with a second hump."""
     inner_l, inner_r = x0[0] + COLS * B, x0[1]            # the inner edges of the two castles
     gap = inner_r - inner_l
@@ -94,7 +99,7 @@ def make_terrain(rng, levels, x0):
     if rng.random() < 0.5:
         hump = (rng.uniform(left + 0.3 * span, right - 0.3 * span), rng.uniform(45, 75), rng.uniform(20, 55))
     pts = []
-    for i in range(W // TSTEP + 1):
+    for i in range(w // TSTEP + 1):
         x = i * TSTEP
         base = levels[0] + (levels[1] - levels[0]) * smoothstep((x - left) / span)
         half = cx - left if x < cx else right - cx
@@ -107,7 +112,7 @@ def make_terrain(rng, levels, x0):
 
 
 def ground_y(terrain, x):
-    x = min(max(x, 0), W)
+    x = min(max(x, 0), (len(terrain) - 1) * TSTEP)
     f = x / TSTEP
     i = int(f)
     if i >= len(terrain) - 1:
@@ -120,10 +125,16 @@ def new_wind():
     return random.randint(-MAX_WIND, MAX_WIND)
 
 
-def build_game(rng):
-    levels = pick_levels(rng)
-    x0 = (round(rng.uniform(*LEFT_X0)), round(rng.uniform(*RIGHT_EDGE)) - COLS * B)
-    terrain = make_terrain(rng, levels, x0)
+def build_game(rng, size_name="normal"):
+    size = SIZES[size_name]
+    levels = pick_levels(rng, size)
+    if "gap" in size:
+        gap = rng.uniform(*size["gap"])
+        left = rng.uniform(size["margin"], size["w"] - size["margin"] - 2 * COLS * B - gap)
+        x0 = (round(left), round(left) + COLS * B + round(gap))
+    else:
+        x0 = (round(rng.uniform(*size["left"])), round(rng.uniform(*size["right"])) - COLS * B)
+    terrain = make_terrain(rng, levels, x0, size["w"])
     castles = []
     for i in (0, 1):
         grid = []
@@ -133,13 +144,13 @@ def build_game(rng):
                 col[-1] = {"keep": True}
             grid.append(col)
         castles.append({"x0": x0[i], "baseY": round(levels[i], 1), "keepCol": KEEP_COL[i], "grid": grid})
-    return {"terrain": terrain, "castles": castles, "wind": new_wind()}
+    return {"terrain": terrain, "castles": castles, "wind": new_wind(), "w": size["w"], "h": size["h"], "size": size_name}
 
 
-def new_game(rng=random):
+def new_game(rng=random, size="normal"):
     """A fresh map. Strong wind, a tall hill and uneven ground can occasionally make a side unwinnable, so reject those."""
     for _ in range(40):
-        state = build_game(rng)
+        state = build_game(rng, size)
         if all(len(solutions(state, i)) >= MIN_SOLUTIONS for i in (0, 1)):
             break
     return state
@@ -198,7 +209,7 @@ def volley(state, params, wind_mode="constant"):
             s["y"] += s["vy"] * DT
             if step % 2 == 1:
                 s["path"].append([round(s["x"], 1), round(s["y"], 1)])
-            if s["x"] < -OFFSCREEN or s["x"] > W + OFFSCREEN:
+            if s["x"] < -OFFSCREEN or s["x"] > state["w"] + OFFSCREEN:
                 s["active"] = False
             elif s["y"] > 0:
                 touched = hit(state, s["x"], s["y"], skip=i if step < SELF_SAFE_STEPS else None)
@@ -250,7 +261,7 @@ def trace(state, shooter, angle, power):
         vy += G * DT
         x += vx * DT
         y += vy * DT
-        if x < -OFFSCREEN or x > W + OFFSCREEN:
+        if x < -OFFSCREEN or x > state["w"] + OFFSCREEN:
             return None
         if y > 0:
             touched = hit(state, x, y, skip=shooter if step < SELF_SAFE_STEPS else None)
@@ -473,6 +484,7 @@ class Room:
         self.score = [0, 0]
         self.round = 0
         self.hard = False               # hard mode: no history, no wind readout, and the opponent's aim is hidden
+        self.size = "normal"            # playfield size, a key of SIZES
         self.clouds = True              # decorative in easy mode; the only wind tell in hard mode
         self.wind_mode = "constant"     # "constant": fixed for the round; "variable": new wind after every volley
         self.pending = [None, None]     # locked-in (angle, grains) per player
@@ -480,7 +492,8 @@ class Room:
         self.over = False               # match decided
         self.rematch = [False, False]
         self.timer = None
-        self.bot = False                # seat 1 is the computer
+        self.host = 0                   # the seat the person who made the game sits in: 0 is the left castle, 1 the right
+        self.bot = False                # the seat opposite the host is the computer
         self.local = False              # both people share one screen
         self.target = TARGET            # rounds needed to win the match
         self.replay = [False, False]    # who has asked to watch the last round again
@@ -497,7 +510,7 @@ class Room:
     def start_round(self):
         self.timer = None
         self.round += 1
-        self.state = new_game()
+        self.state = new_game(size=self.size)
         self.pending = [None, None]
         self.round_over = False
         self.bot_volleys = 0
@@ -508,7 +521,7 @@ class Room:
         for i, cl in enumerate(self.clients):
             cl.send({"type": "start", "you": i, "state": self.state, "windMode": self.wind_mode,
                      "score": self.score, "round": self.round, "target": self.target, "mode": mode, "hard": self.hard, "clouds": self.clouds,
-                     "code": self.code, "token": self.tokens[i]})
+                     "host": self.host, "code": self.code, "token": self.tokens[i]})
 
     def resume_msg(self, idx):
         """Everything a player who dropped out needs to carry on from where the room is now."""
@@ -516,7 +529,7 @@ class Room:
         won = [i for i in (0, 1) if self.score[i] >= self.target]
         winner = (won[0] if len(won) == 1 else -1) if self.over and won else None
         return {"type": "resume", "you": idx, "state": self.state, "windMode": self.wind_mode, "score": self.score,
-                "round": self.round, "target": self.target, "mode": mode, "hard": self.hard, "clouds": self.clouds,
+                "round": self.round, "target": self.target, "mode": mode, "hard": self.hard, "clouds": self.clouds, "host": self.host,
                 "fired": self.pending[idx] is not None,
                 "oppFired": mode == "online" and self.pending[1 - idx] is not None,
                 "pending": [p is not None for p in self.pending],
@@ -629,8 +642,9 @@ def handle_fire(room, client, msg):
     room.pending[idx] = (angle, power)
     if not room.local:
         room.clients[1 - idx].send({"type": "fired", "player": idx})
-    if room.bot and room.pending[1] is None:
-        room.pending[1] = bot_shot(room.state, 1, room.bot_volleys)
+    bot = 1 - room.host
+    if room.bot and room.pending[bot] is None:
+        room.pending[bot] = bot_shot(room.state, bot, room.bot_volleys)
     if any(p is None for p in room.pending):
         return
 
@@ -703,19 +717,23 @@ def handle_message(client, msg):
         if msg.get("windMode") in WIND_MODES:
             room.wind_mode = msg["windMode"]
         room.hard = msg.get("difficulty") == "hard"
+        if msg.get("size") in SIZES:
+            room.size = msg["size"]
         room.clouds = msg.get("clouds") is not False   # default on; off only when the client says so explicitly
         if type(msg.get("bestOf")) is int and msg["bestOf"] in (3, 5, 7, 9):
             room.target = (msg["bestOf"] + 1) // 2
         rooms[room.code] = room
-        room.clients[0] = client
-        client.room, client.idx = room, 0
+        if msg.get("side") == "right" and msg.get("mode") != "local":   # a shared screen has no "sides" to choose
+            room.host = 1
+        room.clients[room.host] = client
+        client.room, client.idx = room, room.host
         if msg.get("mode") in ("computer", "local"):
             room.bot = msg["mode"] == "computer"
             room.local = msg["mode"] == "local"
-            room.clients[1] = Seat()
+            room.clients[1 - room.host] = Seat()
             room.new_match()
         else:
-            client.send({"type": "created", "code": room.code})
+            client.send({"type": "created", "code": room.code, "ttl": WAITING_ROOM_TTL})
 
     elif kind == "join":
         if room:
@@ -725,8 +743,8 @@ def handle_message(client, msg):
         target = rooms.get(str(msg.get("code", "")).strip().upper())
         seat = None
         if target and not target.closing:
-            if target.clients[1] is None:
-                seat = 1
+            if None in target.clients:
+                seat = target.clients.index(None)
             elif not (target.bot or target.local):      # an online game whose opponent left: their seat is open again
                 seat = next((i for i in (0, 1) if isinstance(target.clients[i], Seat)), None)
         if seat is None:
@@ -744,7 +762,7 @@ def handle_message(client, msg):
     elif kind == "fire" and room:
         handle_fire(room, client, msg)
 
-    elif kind == "aim" and room and not room.hard and not room.bot and not room.local and room.clients[1]:
+    elif kind == "aim" and room and not room.hard and not room.bot and not room.local and all(room.clients):
         angle, power = num(msg.get("angle"), 0, 90), num(msg.get("power"), MIN_POWDER, MAX_POWDER)
         if angle is not None and power is not None and room.pending[client.idx] is None and not room.round_over:
             room.clients[1 - client.idx].send({"type": "aim", "player": client.idx, "angle": angle, "power": power})
@@ -752,7 +770,7 @@ def handle_message(client, msg):
     elif kind == "replay" and room:
         handle_replay(room, client)
 
-    elif kind == "chat" and room and room.clients[1] and not room.bot and not room.local:
+    elif kind == "chat" and room and all(room.clients) and not room.bot and not room.local:
         text = "".join(ch for ch in " ".join(str(msg.get("text", "")).split()) if ch.isprintable())[:120]
         now = time.monotonic()
         if text and now - client.last_chat >= 0.4:
@@ -763,7 +781,7 @@ def handle_message(client, msg):
     elif kind == "rematch" and room and room.over:
         room.rematch[client.idx] = True
         if room.bot or room.local:
-            room.rematch[1] = True
+            room.rematch = [True, True]
         if all(room.rematch):
             room.new_match()
         else:
@@ -1033,7 +1051,7 @@ async def handle_connection(reader, writer):
 
 
 def expire(room):
-    waiting = room.clients[1] is None
+    waiting = None in room.clients
     room.closing = True
     for cl in room.clients:
         if isinstance(cl, Client):
@@ -1046,7 +1064,7 @@ async def janitor():
         await asyncio.sleep(JANITOR_EVERY)
         now = time.monotonic()
         for room in list(rooms.values()):
-            if (room.clients[1] is None and now - room.created > WAITING_ROOM_TTL) or now - room.touched > IDLE_ROOM_TTL:
+            if (None in room.clients and now - room.created > WAITING_ROOM_TTL) or now - room.touched > IDLE_ROOM_TTL:
                 expire(room)
         for ip in [ip for ip, i in ips.items() if i.idle()]:
             del ips[ip]

@@ -36,8 +36,8 @@
 
   /* the game window: playfield + control strip. It scales to fit the screen by height as well as width. */
   #stage { display: flex; flex-direction: column; align-items: center; width: 100%; }
-  #mac { width: min(100vw, 1200px, calc((100vh - 16px) / 0.81)); }
-  @supports (height: 100dvh) { #mac { width: min(100vw, 1200px, calc((100dvh - 16px) / 0.81)); } }
+  #mac { width: min(100vw, var(--maxw, 1200px), calc((100vh - 16px) / var(--ratio, 0.81))); }
+  @supports (height: 100dvh) { #mac { width: min(100vw, var(--maxw, 1200px), calc((100dvh - 16px) / var(--ratio, 0.81))); } }
   #window { border: 2px solid #000; background: #fff; }
   #field { position: relative; border-bottom: 2px solid #000; }
   canvas { display: block; width: 100%; height: auto; }
@@ -106,12 +106,12 @@
   body.touch .t-act #tReplay { flex: 1; min-height: 56px; }
   body.touch .t-act .fire-row { flex: 2; }
   /* portrait phone: the game on top, the touch pad underneath */
-  body.touch #mac { width: min(100vw, 1200px, calc((100vh - 16px - 196px) / 0.81)); }
-  @supports (height: 100dvh) { body.touch #mac { width: min(100vw, 1200px, calc((100dvh - 16px - 196px) / 0.81)); } }
+  body.touch #mac { width: min(100vw, var(--maxw, 1200px), calc((100vh - 16px - 196px) / var(--ratio, 0.81))); }
+  @supports (height: 100dvh) { body.touch #mac { width: min(100vw, var(--maxw, 1200px), calc((100dvh - 16px - 196px) / var(--ratio, 0.81))); } }
   /* landscape phone: angle and powder on the left of the game, Fire and Replay on the right */
   body.touch.land #stage { flex-direction: row; justify-content: center; align-items: center; gap: 8px; padding: 0 6px; }
   body.touch.land .t-aim { order: 0; width: 172px; }
-  body.touch.land #mac { order: 1; width: min(calc(100vw - 384px), 1200px, calc((100vh - 16px) / 0.81)); }
+  body.touch.land #mac { order: 1; width: min(calc(100vw - 384px), var(--maxw, 1200px), calc((100vh - 16px) / var(--ratio, 0.81))); }
   body.touch.land.seat-right .t-aim { order: 2; }      /* playing the right-hand castle: angle and powder go on the right, beside it */
   body.touch.land.seat-right .t-act { order: 0; }
   body.touch.land .t-act { order: 2; width: 172px; flex-direction: column-reverse; }
@@ -120,7 +120,7 @@
   body.touch.land .t-act .fire-row { flex: none; }
   body.touch.land .stepper { grid-template-columns: 46px minmax(0, 1fr) 46px; gap: 5px; }
   body.touch.land .stepper .val b { font-size: 17px; }
-  @supports (height: 100dvh) { body.touch.land #mac { width: min(calc(100vw - 384px), 1200px, calc((100dvh - 16px) / 0.81)); } }
+  @supports (height: 100dvh) { body.touch.land #mac { width: min(calc(100vw - 384px), var(--maxw, 1200px), calc((100dvh - 16px) / var(--ratio, 0.81))); } }
 
   /* Mac dialog boxes */
   .overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
@@ -201,7 +201,9 @@
               <b>Game options</b>
               <label>Wind <select id="windSelect"><option value="variable">Variable</option><option value="constant" selected>Constant</option></select></label>
               <label>Mode <select id="modeSelect"><option value="easy" selected>Easy</option><option value="hard">Hard</option></select></label>
+              <label>Field <select id="sizeSelect"><option value="normal" selected>Normal</option><option value="large">Large</option></select></label>
               <label>Clouds <select id="cloudsSelect"><option value="on" selected>On</option><option value="off">Off</option></select></label>
+              <label>Host side <select id="sideSelect"><option value="left" selected>Left</option><option value="right">Right</option></select></label>
               <label>Best of <select id="bestOf"><option value="3">3</option><option value="5">5</option><option value="7" selected>7</option><option value="9">9</option></select></label>
             </aside>
           </div>
@@ -212,6 +214,7 @@
               <div id="code"></div>
               <p><b id="windLocked"></b></p>
               <p>Waiting for them to join...</p>
+              <p>Room closes in <b id="waitTimer"></b></p>
               <button onclick="location.reload()">Cancel</button>
             </div>
           </div>

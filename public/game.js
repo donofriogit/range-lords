@@ -1,5 +1,6 @@
 (() => {
-  const W = 1000, H = 700, B = 10;
+  const B = 10;
+  let W = 1000, H = 700;                      // playfield size: set from the game's map (normal 1000x700, large 1500x1000)
   const TEAM = [{ color: '#2a58d8' }, { color: '#d82a2a' }];   // the flags keep their colours; players are just "you" and "them"
   const FONT = 'Chicago, Geneva, "Lucida Grande", sans-serif';
   const MAX_POWDER = 256, MIN_POWDER = 10, DEFAULT_AIM = { angle: 60, power: 192 };
@@ -11,7 +12,7 @@
   const icons = $('icons'), ictx = icons.getContext('2d');
 
   let mode = 'online';                         // 'online' | 'computer' | 'local' (two people, one screen)
-  const nameOf = (i) => (i === 1 && mode === 'computer' ? 'Computer' : (mode === 'local' ? i === 0 : i === you) ? 'You' : 'Them');
+  const nameOf = (i) => (i !== you && mode === 'computer' ? 'Computer' : (mode === 'local' ? i === 0 : i === you) ? 'You' : 'Them');
 
   let ws = null;
   let you = null, state = null;
@@ -50,6 +51,13 @@
   // The window is CSS-scaled. Keep the --u CSS variable and the canvas resolution matched to its real size.
   let lastMacW = 0;
   function fit() {
+    const w = state && state.w ? state.w : 1000, h = state && state.h ? state.h : 700;
+    if (w !== W || h !== H) {      // a different size of field: the window may grow and the canvas changes shape
+      W = w; H = h;
+      const root = document.documentElement.style;
+      root.setProperty('--maxw', Math.max(W, 1200) + 'px'); root.setProperty('--ratio', (H / W + 0.11).toFixed(3));   // the strips under the field take about 0.11 of the width
+      canvas.width = 0;            // force the backing stores to be rebuilt below
+    }
     const macW = $('mac').clientWidth;
     if (macW !== lastMacW) { lastMacW = macW; document.documentElement.style.setProperty('--u', (macW / 1000).toFixed(3)); }
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -136,23 +144,35 @@
   const send = (obj) => ws && ws.readyState === 1 && ws.send(JSON.stringify(obj));
   const show = (id) => $(id).classList.remove('hidden');
   const hide = (id) => $(id).classList.add('hidden');
-  function showLobbyMenu() { show('lobby'); show('lobbyMenu'); hide('waiting'); lockOptions(false); }
+  // Countdown on the "give this code" dialog until the server closes a room nobody joined.
+  let waitTick = null;
+  function startWaitTimer(seconds) {
+    clearInterval(waitTick);
+    const end = Date.now() + seconds * 1000;
+    const paint = () => {
+      const left = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+      $('waitTimer').textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+    };
+    paint(); waitTick = setInterval(paint, 500);
+  }
+  const stopWaitTimer = () => { clearInterval(waitTick); waitTick = null; };
+  function showLobbyMenu() { stopWaitTimer(); show('lobby'); show('lobbyMenu'); hide('waiting'); lockOptions(false); }
 
   function onMessage(m) {
     switch (m.type) {
       case 'created':
-        hide('lobbyMenu'); show('waiting');
+        hide('lobbyMenu'); show('waiting'); startWaitTimer(m.ttl || 600);
         $('code').textContent = m.code;
-        $('windLocked').textContent = `${windMode === 'constant' ? 'Constant' : 'Variable'} wind - ${$('modeSelect').value === 'hard' ? 'hard' : 'easy'} mode - best of ${$('bestOf').value}`;
+        $('windLocked').textContent = `${windMode === 'constant' ? 'Constant' : 'Variable'} wind - ${$('modeSelect').value === 'hard' ? 'hard' : 'easy'} mode - ${$('sizeSelect').value} field - best of ${$('bestOf').value}`;
         break;
       case 'start':
         resetReplay();
-        oppGone = false; hide('left');
+        oppGone = false; hide('left'); stopWaitTimer();
         session = m.code ? { code: m.code, token: m.token } : null; saveSession();
         you = m.you; state = m.state; score = m.score; round = m.round; target = m.target; mode = m.mode;
-        hard = !!m.hard; $('modeSelect').value = hard ? 'hard' : 'easy'; divots = [];
+        hard = !!m.hard; $('modeSelect').value = hard ? 'hard' : 'easy'; $('sizeSelect').value = state.size || 'normal'; divots = [];
         cloudsOn = m.clouds !== false; $('cloudsSelect').value = cloudsOn ? 'on' : 'off';
-        applyWindMode(m.windMode); $('bestOf').value = String(m.target * 2 - 1); lockOptions(true);
+        applyWindMode(m.windMode); $('bestOf').value = String(m.target * 2 - 1); showHostSide(m); lockOptions(true);
         firedMe = oppFired = false; vol = null; roundEnded = false; over = false; seriesWinner = null;
         banner = ''; trails = []; particles = []; debris = []; rubble = []; divots = [];
         localSeat = 0; maskedSeat = -1; replayPressed = oppReplay = false;
@@ -168,9 +188,9 @@
         resetReplay();
         reconnecting = false; netNote = ''; clearTimeout(reconnectTimer);
         if (restoring) {      // fresh page load: bring the game screen back up
-          restoring = false; hard = !!m.hard; $('modeSelect').value = hard ? 'hard' : 'easy';
+          restoring = false; hard = !!m.hard; $('modeSelect').value = hard ? 'hard' : 'easy'; $('sizeSelect').value = m.state && m.state.size || 'normal';
           cloudsOn = m.clouds !== false; $('cloudsSelect').value = cloudsOn ? 'on' : 'off';
-          applyWindMode(m.windMode); $('bestOf').value = String(m.target * 2 - 1); lockOptions(true);
+          applyWindMode(m.windMode); $('bestOf').value = String(m.target * 2 - 1); showHostSide(m); lockOptions(true);
           hide('lobby'); document.body.classList.remove('menu');
           aim[0] = { ...DEFAULT_AIM }; aim[1] = { ...DEFAULT_AIM }; hist = [[], []]; chatMsgs = []; lastRound = null;
         }
@@ -613,12 +633,19 @@
     $('windSelect').value = wm;
   }
 
+  // Show which side the host chose (the server says which seat is theirs).
+  function showHostSide(m) {
+    $('sideSelect').value = m.host === 1 ? 'right' : 'left';
+  }
+
   function lockOptions(locked) {
     optionsLocked = locked;
     $('windSelect').disabled = locked;
     $('bestOf').disabled = locked;
     $('modeSelect').disabled = locked;
+    $('sizeSelect').disabled = locked;
     $('cloudsSelect').disabled = locked;
+    $('sideSelect').disabled = locked;
   }
 
   // Remembers the host's last choice of wind, mode, clouds and best-of in this browser. Nothing is sent anywhere -
@@ -627,8 +654,8 @@
   function savePrefs() {
     try {
       localStorage.setItem(PREFS_KEY, JSON.stringify({
-        wind: $('windSelect').value, mode: $('modeSelect').value,
-        clouds: $('cloudsSelect').value, bestOf: $('bestOf').value,
+        wind: $('windSelect').value, mode: $('modeSelect').value, size: $('sizeSelect').value,
+        clouds: $('cloudsSelect').value, bestOf: $('bestOf').value, side: $('sideSelect').value,
       }));
     } catch (err) { /* private browsing or a full/disabled store: preferences just won't persist */ }
   }
@@ -638,20 +665,24 @@
     if (!p) return;
     if (p.wind) applyWindMode(p.wind);
     if (p.mode) $('modeSelect').value = p.mode;
+    if (p.size === 'normal' || p.size === 'large') $('sizeSelect').value = p.size;
     if (p.clouds) $('cloudsSelect').value = p.clouds;
     if (p.bestOf) $('bestOf').value = p.bestOf;
+    if (p.side) $('sideSelect').value = p.side;
   }
 
   $('windSelect').addEventListener('change', () => { applyWindMode($('windSelect').value); savePrefs(); });
   $('modeSelect').addEventListener('change', savePrefs);
+  $('sizeSelect').addEventListener('change', savePrefs);
   $('cloudsSelect').addEventListener('change', savePrefs);
   $('bestOf').addEventListener('change', savePrefs);
+  $('sideSelect').addEventListener('change', savePrefs);
   applyWindMode('constant');
   loadPrefs();
 
   const startGame = (kind) => {
     lockOptions(true);
-    connect(() => send({ type: 'create', mode: kind, windMode, difficulty: $('modeSelect').value, clouds: $('cloudsSelect').value !== 'off', bestOf: +$('bestOf').value }));
+    connect(() => send({ type: 'create', mode: kind, windMode, difficulty: $('modeSelect').value, size: $('sizeSelect').value, clouds: $('cloudsSelect').value !== 'off', bestOf: +$('bestOf').value, side: $('sideSelect').value }));
   };
   $('onlineBtn').addEventListener('click', () => startGame('online'));
   $('localBtn').addEventListener('click', () => startGame('local'));
