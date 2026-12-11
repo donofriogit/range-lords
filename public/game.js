@@ -517,7 +517,13 @@
       // shows their last shot, so theirs is the one before it.
       let p = null;
       if (local) { if (i === act && !masked) p = hist[i][hist[i].length - 1]; }
-      else p = hist[i][hist[i].length - (i === you ? 1 : 2)];
+      else {
+        // The opponent's live dial starts on their last shot but moves as they aim (it is relayed to us), so only
+        // step back one more shot while the dial still sits on the last one.
+        const h = hist[i], lastShot = h[h.length - 1];
+        const dialOnLast = lastShot && aim[i].angle === lastShot.angle && aim[i].power === lastShot.power;
+        p = h[h.length - (i === you || !dialOnLast ? 1 : 2)];
+      }
       setText('pa' + i, p && !hard ? `prev ${Math.round(p.angle)}°` : '');
       // running log of powder settings, oldest first (a shared screen only shows the side that is aiming)
       const log = hard || (local && !(i === act && !masked)) ? [] : hist[i].slice(logFrom[i]).slice(-3).reverse().map((h) => Math.round(h.power));   // newest first, stacked downwards
