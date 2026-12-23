@@ -16,7 +16,7 @@
 
   let ws = null;
   let you = null, state = null;
-  let score = [0, 0], round = 0, target = 4;
+  let sets = [0, 0], score = [0, 0], round = 0, target = 4;
   let firedMe = false, oppFired = false;       // who has locked in a shot this volley
   let vol = null;                              // volley animation in progress
   let roundEnded = false, over = false, seriesWinner = null, banner = '';
@@ -141,9 +141,10 @@
     syncControls();
   }
 
-  const send = (obj) => ws && ws.readyState === 1 && ws.send(JSON.stringify(obj));
+  let lastActive = Date.now();   // the server's idle clock restarts on any message from either player
+  const send = (obj) => { lastActive = Date.now(); return ws && ws.readyState === 1 && ws.send(JSON.stringify(obj)); };
   const show = (id) => $(id).classList.remove('hidden');
-  const hide = (id) => $(id).classList.add('hidden');
+  const hide = (id) => { $(id).classList.add('hidden'); if (id === 'gameover') stopIdleTimer(); };
   // Countdown on the "give this code" dialog until the server closes a room nobody joined.
   let waitTick = null;
   function startWaitTimer(seconds) {
@@ -156,9 +157,24 @@
     paint(); waitTick = setInterval(paint, 500);
   }
   const stopWaitTimer = () => { clearInterval(waitTick); waitTick = null; };
+  // Game-over screen: the server closes an idle room after IDLE_TTL; show the countdown for the last IDLE_SHOW seconds.
+  const IDLE_TTL = 30 * 60, IDLE_SHOW = 25 * 60;
+  let idleTick = null;
+  function startIdleTimer() {
+    clearInterval(idleTick);
+    const paint = () => {
+      const left = Math.max(0, Math.ceil(IDLE_TTL - (Date.now() - lastActive) / 1000));
+      const on = left <= IDLE_SHOW;
+      $('idleNote').classList.toggle('hidden', !on);
+      if (on) $('idleTimer').textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+    };
+    paint(); idleTick = setInterval(paint, 500);
+  }
+  const stopIdleTimer = () => { clearInterval(idleTick); idleTick = null; $('idleNote').classList.add('hidden'); };
   function showLobbyMenu() { stopWaitTimer(); show('lobby'); show('lobbyMenu'); hide('waiting'); lockOptions(false); }
 
   function onMessage(m) {
+    if (m.type === 'chat' || m.type === 'rematch_wait' || m.type === 'replay_wait') lastActive = Date.now();
     switch (m.type) {
       case 'created':
         hide('lobbyMenu'); show('waiting'); startWaitTimer(m.ttl || 600);
@@ -169,7 +185,7 @@
         resetReplay();
         oppGone = false; hide('left'); stopWaitTimer();
         session = m.code ? { code: m.code, token: m.token } : null; saveSession();
-        you = m.you; state = m.state; score = m.score; round = m.round; target = m.target; mode = m.mode;
+        you = m.you; state = m.state; score = m.score; sets = m.sets || [0, 0]; round = m.round; target = m.target; mode = m.mode;
         hard = !!m.hard; $('modeSelect').value = hard ? 'hard' : 'easy'; $('sizeSelect').value = state.size || 'normal'; divots = [];
         cloudsOn = m.clouds !== false; $('cloudsSelect').value = cloudsOn ? 'on' : 'off';
         applyWindMode(m.windMode); $('bestOf').value = String(m.target * 2 - 1); showHostSide(m); lockOptions(true);
@@ -194,7 +210,7 @@
           hide('lobby'); document.body.classList.remove('menu');
           aim[0] = { ...DEFAULT_AIM }; aim[1] = { ...DEFAULT_AIM }; hist = [[], []]; chatMsgs = []; lastRound = null;
         }
-        you = m.you; state = m.state; score = m.score; round = m.round; target = m.target; mode = m.mode;
+        you = m.you; state = m.state; score = m.score; sets = m.sets || [0, 0]; round = m.round; target = m.target; mode = m.mode;
         vol = null; trails = []; particles = []; debris = [];
         firedMe = mode === 'local' ? firedMe : m.fired; oppFired = m.oppFired;
         roundEnded = m.roundOver; over = m.over; seriesWinner = m.seriesWinner;
@@ -334,7 +350,7 @@
     trails = trails.slice(-6);
     vol = null;
     if (isReplay) { replayAdvance(); return; }
-    score = m.score;
+    score = m.score; if (m.sets) sets = m.sets;
     firedMe = oppFired = false;
     if (m.roundWinner !== null) {
       roundEnded = true;
@@ -353,12 +369,13 @@
 
   function showGameOver() {
     const local = mode === 'local';
-    const headline = seriesWinner === -1 ? 'Draw!' : local ? (seriesWinner === 0 ? 'You win the match!' : 'They win the match!') : seriesWinner === you ? 'Victory!' : 'Defeat';
+    const headline = local ? (seriesWinner === 0 ? 'You win the match!' : 'They win the match!') : seriesWinner === you ? 'Victory!' : 'Defeat';
     const [a, b] = local ? [score[0], score[1]] : [score[you], score[1 - you]];
-    $('goText').textContent = `${headline}\n${a} - ${b}`;
+    const [sa, sb] = local ? [sets[0], sets[1]] : [sets[you], sets[1 - you]];
+    $('goText').textContent = `${headline}\n${a} - ${b}` + (sa + sb > 1 ? `\nSets: ${sa} - ${sb}` : '');
     $('rematchBtn').disabled = false;
     syncControls();
-    show('gameover');
+    show('gameover'); startIdleTimer();
   }
 
   // ---------------------------------------------------------------- replay
@@ -511,6 +528,11 @@
       setText('ang' + i, hide ? '--' : Math.round(aim[i].angle) + '°');
       setText('pow' + i, hide ? '--' : Math.round(aim[i].power) + 'g');
       setText('sc' + i, score[i]);
+      if (i === 1) {   // small "SETS a - b" at the top once any match has been won (left castle first, like the strip)
+        const on = !!state && sets[0] + sets[1] > 0;
+        $('setsNote').classList.toggle('hidden', !on);
+        if (on) setText('setsNote', `SETS ${sets[0]} - ${sets[1]}`);
+      }
       $('side' + i).classList.toggle('theirs', i !== act);
       setText('pname' + i, nameOf(i) + (local && state && i === act && canAim() ? ' (aiming)' : ''));
       // Tiny reminder of an earlier shot. Yours: the shot you last fired. Online, the opponent's main field already

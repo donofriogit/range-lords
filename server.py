@@ -490,6 +490,7 @@ class Room:
         self.pending = [None, None]     # locked-in (angle, grains) per player
         self.round_over = False         # a keep fell; waiting for the next round to begin
         self.over = False               # match decided
+        self.sets = [0, 0]              # matches won by each seat across rematches
         self.rematch = [False, False]
         self.timer = None
         self.host = 0                   # the seat the person who made the game sits in: 0 is the left castle, 1 the right
@@ -520,15 +521,15 @@ class Room:
         mode = "computer" if self.bot else "local" if self.local else "online"
         for i, cl in enumerate(self.clients):
             cl.send({"type": "start", "you": i, "state": self.state, "windMode": self.wind_mode,
-                     "score": self.score, "round": self.round, "target": self.target, "mode": mode, "hard": self.hard, "clouds": self.clouds,
+                     "score": self.score, "sets": self.sets, "round": self.round, "target": self.target, "mode": mode, "hard": self.hard, "clouds": self.clouds,
                      "host": self.host, "code": self.code, "token": self.tokens[i]})
 
     def resume_msg(self, idx):
         """Everything a player who dropped out needs to carry on from where the room is now."""
         mode = "computer" if self.bot else "local" if self.local else "online"
         won = [i for i in (0, 1) if self.score[i] >= self.target]
-        winner = (won[0] if len(won) == 1 else -1) if self.over and won else None
-        return {"type": "resume", "you": idx, "state": self.state, "windMode": self.wind_mode, "score": self.score,
+        winner = won[0] if self.over and len(won) == 1 else None
+        return {"type": "resume", "you": idx, "state": self.state, "windMode": self.wind_mode, "score": self.score, "sets": self.sets,
                 "round": self.round, "target": self.target, "mode": mode, "hard": self.hard, "clouds": self.clouds, "host": self.host,
                 "fired": self.pending[idx] is not None,
                 "oppFired": mode == "online" and self.pending[1 - idx] is not None,
@@ -664,11 +665,14 @@ def handle_fire(room, client, msg):
     result["score"] = list(room.score)
     if rw == -1:
         won = [i for i in (0, 1) if room.score[i] >= room.target]
-        result["seriesWinner"] = (won[0] if len(won) == 1 else -1) if won else None   # both reaching the target together is a drawn match
+        result["seriesWinner"] = won[0] if len(won) == 1 else None   # both reaching the target together is not a finish: play on until one leads
     else:
         result["seriesWinner"] = rw if rw in (0, 1) and room.score[rw] >= room.target else None
     room.round_over = rw is not None
     room.over = result["seriesWinner"] is not None
+    if room.over:
+        room.sets[result["seriesWinner"]] += 1
+    result["sets"] = list(room.sets)
     for cl in room.clients:
         cl.send(result)
     flight = max(len(s["path"]) for s in result["shots"]) / PLAYBACK_RATE

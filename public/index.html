@@ -71,6 +71,7 @@
 
   /* chat input: a slightly lighter patch of the green ground under the opponent's castle */
   #quitBtn { position: absolute; top: calc(6px * var(--u)); right: calc(6px * var(--u)); z-index: 6; width: calc(20px * var(--u)); height: calc(20px * var(--u)); padding: 0; border: 2px solid #000; background: #fff; font-weight: bold; font-size: calc(13px * var(--u)); line-height: 1; cursor: pointer; }
+  #setsNote { position: absolute; top: calc(6px * var(--u)); left: 50%; transform: translateX(-50%); z-index: 5; font-size: calc(9px * var(--u)); letter-spacing: .08em; font-weight: bold; color: #000; pointer-events: none; white-space: nowrap; }
   #quitBtn:hover { background: #000; color: #fff; }
   #chatForm { position: absolute; bottom: calc(10px * var(--u)); width: calc(300px * var(--u)); z-index: 5; margin: 0; }
   #chatForm.left { left: calc(10px * var(--u)); }
@@ -168,6 +169,7 @@
         <canvas id="c" width="1200" height="840"></canvas>
 
         <button id="quitBtn" class="hidden" type="button" title="Leave this game" aria-label="Leave this game">&times;</button>
+        <div id="setsNote" class="hidden"></div>
 
         <form id="chatForm" class="hidden right" autocomplete="off">
           <input id="chatInput" type="text" maxlength="120" placeholder="Type to chat, press Enter" disabled>
@@ -225,6 +227,7 @@
         <div id="gameover" class="overlay hidden">
           <div class="dialog">
             <h2 id="goText"></h2>
+            <p id="idleNote" class="hidden">Game closes in <b id="idleTimer"></b></p>
             <div class="row">
               <button id="rematchBtn">Play again</button>
               <button id="replayBtn2">Replay last round</button>
